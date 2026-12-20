@@ -1,0 +1,15 @@
+# OS & Editor
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/
+
+# Environment & Secrets
+.env
+.env.*
+*.pem
+*.key
+
+# Logs & Dependencies
+*.log
+node_modules/
