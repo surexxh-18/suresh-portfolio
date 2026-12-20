@@ -22,8 +22,16 @@ export class WebGLBackground {
       window.matchMedia &&
       window.matchMedia('(prefers-reduced-motion: reduce)').matches;
 
+    this.isMobileViewport = (window.innerWidth || 1280) < 768;
+    this.isFinePointer =
+      typeof window !== 'undefined' &&
+      window.matchMedia &&
+      window.matchMedia('(pointer: fine)').matches;
+
     this.isDisposed = false;
+    this.isPaused = false;
     this.rafId = 0;
+    this._lastWidth = window.innerWidth || 1280;
     this.scrollTriggers = [];
     this.timelines = [];
     this.lenis = null;
@@ -34,6 +42,7 @@ export class WebGLBackground {
 
     this._onResize = this._onResize.bind(this);
     this._onPointerMove = this._onPointerMove.bind(this);
+    this._onVisibilityChange = this._onVisibilityChange.bind(this);
     this._animate = this._animate.bind(this);
 
     this._initContainer();
@@ -74,10 +83,11 @@ export class WebGLBackground {
 
     this.renderer = new THREE.WebGLRenderer({
       alpha: true,
-      antialias: true,
+      antialias: !this.isMobileViewport,
       powerPreference: 'high-performance',
     });
-    this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
+    const maxDpr = this.isMobileViewport ? 1.5 : 2;
+    this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, maxDpr));
     this.renderer.setSize(width, height);
     this.renderer.setClearColor(0x000000, 0);
     this.renderer.outputColorSpace = THREE.SRGBColorSpace;
@@ -104,7 +114,14 @@ export class WebGLBackground {
     this.scrollGroup.scale.setScalar(isMobile ? 0.72 : 1.0);
 
     // 1. Centerpiece: Obsidian core + Crimson wireframe TorusKnot
-    const knotGeo = new THREE.TorusKnotGeometry(1.12, 0.32, isMobile ? 120 : 180, isMobile ? 20 : 28, 2, 3);
+    const knotGeo = new THREE.TorusKnotGeometry(
+      1.12,
+      0.32,
+      isMobile ? 96 : 180,
+      isMobile ? 16 : 28,
+      2,
+      3
+    );
 
     const coreMat = new THREE.MeshStandardMaterial({
       color: 0x141112,
@@ -140,7 +157,7 @@ export class WebGLBackground {
     this.parallaxGroup.add(this.orbitRing);
 
     // 3. Ambient Particle Field (warm off-white + crimson accents)
-    const particleCount = isMobile ? 180 : 360;
+    const particleCount = isMobile ? 110 : 360;
     const positions = new Float32Array(particleCount * 3);
     const colors = new Float32Array(particleCount * 3);
 
@@ -200,19 +217,23 @@ export class WebGLBackground {
 
   _initEvents() {
     window.addEventListener('resize', this._onResize, { passive: true });
-    window.addEventListener('mousemove', this._onPointerMove, { passive: true });
+    if (this.isFinePointer) {
+      window.addEventListener('mousemove', this._onPointerMove, { passive: true });
+    }
+    document.addEventListener('visibilitychange', this._onVisibilityChange);
     this._onLoad = () => ScrollTrigger.refresh();
     window.addEventListener('load', this._onLoad, { once: true });
   }
 
   _initSmoothScroll() {
-    // Initialize Lenis for responsive, natural smooth scroll synced with GSAP ScrollTrigger
+    // Initialize Lenis: smooth wheel on desktop, native touch momentum on mobile
     this.lenis = new Lenis({
       duration: 0.85,
       easing: (t) => Math.min(1, 1.001 - Math.pow(2, -10 * t)),
       smoothWheel: true,
+      syncTouch: false,
       wheelMultiplier: 1,
-      touchMultiplier: 1.4,
+      touchMultiplier: 1.2,
     });
 
     this.lenis.on('scroll', ScrollTrigger.update);
@@ -353,20 +374,45 @@ export class WebGLBackground {
     this.pointer.targetY = -(event.clientY / height - 0.5) * 2;
   }
 
+  _onVisibilityChange() {
+    if (this.isDisposed || this.prefersReducedMotion) return;
+    if (document.hidden) {
+      this.isPaused = true;
+      if (this.rafId) {
+        window.cancelAnimationFrame(this.rafId);
+        this.rafId = 0;
+      }
+      this.clock.stop();
+    } else {
+      this.isPaused = false;
+      this.clock.start();
+      if (!this.rafId) {
+        this._animate();
+      }
+    }
+  }
+
   _onResize() {
     if (this.isDisposed) return;
     const width = window.innerWidth || 1280;
     const height = window.innerHeight || 800;
+    const isMobile = width < 768;
+    const widthChanged = width !== this._lastWidth;
+    this._lastWidth = width;
+    this.isMobileViewport = isMobile;
 
     this.camera.aspect = width / height;
     this.camera.updateProjectionMatrix();
-    this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
+    const maxDpr = isMobile ? 1.5 : 2;
+    this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, maxDpr));
     this.renderer.setSize(width, height);
-    ScrollTrigger.refresh();
+    if (widthChanged) {
+      ScrollTrigger.refresh();
+    }
   }
 
   _animate() {
-    if (this.isDisposed) return;
+    if (this.isDisposed || this.isPaused) return;
     this.rafId = window.requestAnimationFrame(this._animate);
 
     const elapsed = this.clock.getElapsedTime();
@@ -399,6 +445,7 @@ export class WebGLBackground {
 
     window.removeEventListener('resize', this._onResize);
     window.removeEventListener('mousemove', this._onPointerMove);
+    document.removeEventListener('visibilitychange', this._onVisibilityChange);
     if (this._onLoad) {
       window.removeEventListener('load', this._onLoad);
     }
